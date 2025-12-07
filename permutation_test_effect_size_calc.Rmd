@@ -1,0 +1,298 @@
+---
+title: "Sanford_CWH_addition_Wilkinson_et_al"
+output: html_document
+date: "2025-12-07"
+---
+
+```{r setup, echo = FALSE, warning = FALSE, message = FALSE}
+# Set up workspace with the necessary data and packages
+list.of.packages <- c("readxl","FSA", "tidyverse", "coin", "scales", "grid", "effsize") # Vector of required packages for the assignment
+new.packages <- list.of.packages[!(list.of.packages %in% installed.packages()[, "Package"])] # Check to see if these packages are installed
+if(length(new.packages))
+  install.packages(new.packages) # Install the packages that aren't installed
+
+library(readxl)
+library(FSA)
+library(tidyverse)
+library(scales)
+library(coin)
+library(grid)
+library(effsize)
+
+```
+
+
+#Load working directory and data
+```{r, echo = FALSE, warning = FALSE, message = FALSE}
+# Set working directory
+setwd("~/Sanford_CWH_addition")
+
+# Load in Sanford P, B, P/B, and N data (long format)
+final_prod <- read_xlsx("Sanford_cwh_addition_wide_format.xlsx")
+```
+
+
+#This code will run a permutation test for production (P) and biomass (B) of each species, grouped by manipulation period.
+```{r, warning = FALSE}
+
+filtered_data <- final_prod %>%
+  filter(year != 2019) %>%   #filter out 2019 from analysis
+  mutate(
+    P = as.numeric(P),    #ensure P and B columns are numeric
+    B = as.numeric(B),
+    manip_period = factor(manip_period)   #factorize manip_period column
+  )
+
+#create species list to feed into permutation loop
+species_list <- filtered_data %>%
+  group_by(species) %>%
+  filter(sum(manip_period == "pre") > 1 & sum(manip_period == "post") > 1) %>%
+  distinct(species) %>%
+  pull(species)
+
+# create empty data frame to store permutation results from loop
+perm_test_results <- list()
+
+#permutation test loop
+for (sp in species_list) {
+  dat_sp <- filtered_data %>% filter(species == sp)
+  
+  # permutation test for each species - separate lines for P and B
+  if (all(c("pre", "post") %in% dat_sp$manip_period)) {
+    test_P <- oneway_test(P ~ manip_period, data = dat_sp,
+                          # distribution re-sampling - this can be lessened to shorten the amount of time                             # needed to run code block
+                          distribution = approximate(nresample = 10000), 
+                          teststat = "mean") # test statistic is mean P and B grouped by manip_period
+    p_val_P <- pvalue(test_P) #pull p-value
+    stat_P <- statistic(test_P, type = "standardized") #pull test statistic
+    
+    #same code as above (for B instead of P)
+    test_B <- oneway_test(B ~ manip_period, data = dat_sp,
+                          distribution = approximate(nresample = 10000),
+                          teststat = "mean")
+    p_val_B <- pvalue(test_B)
+    stat_B <- statistic(test_B, type = "standardized")
+    
+    #paste p-values and test statistics into empty data frame (made prior to loop)
+    perm_test_results[[sp]] <- tibble(
+      species = sp,
+      p_value_P = as.numeric(p_val_P),
+      stat_P = as.numeric(stat_P),
+      p_value_B = as.numeric(p_val_B),
+      stat_B = as.numeric(stat_B)
+    )
+  }
+}
+
+#view the results for species-specific P and B permutation test results
+results_perm <- bind_rows(perm_test_results)
+results_perm
+```
+
+
+#This code will run a permutation test for total production (P) and biomass (B) of all species, grouped by manipulation period.
+```{r, warning = FALSE}
+# this code is exactly the same as above, except for total P and B (grouped by manip_period)
+
+# this code block calculates yearly total P and B (grouped by manip_period)
+totals <- final_prod %>%
+  filter(year != 2019) %>%
+  group_by(manip_period, year) %>%
+  summarise(
+    total_P = sum(P),
+    total_B = sum(B),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    manip_period = factor(manip_period), 
+    total_P = as.numeric(total_P),
+    total_B = as.numeric(total_B)
+  )
+
+# this is the exact same code as previous permutation test loop, but only two tests (total P and B)
+perm_test_P <- oneway_test(total_P ~ manip_period, data = totals,
+                           distribution = approximate(nresample = 10000),
+                           teststat = "mean")
+p_value_P <- pvalue(perm_test_P)
+stat_P <- statistic(perm_test_P, type = "standardized")
+
+perm_test_B <- oneway_test(total_B ~ manip_period, data = totals,
+                           distribution = approximate(nresample = 10000),
+                           teststat = "mean")
+p_value_B <- pvalue(perm_test_B)
+stat_B <- statistic(perm_test_B, type = "standardized")
+
+
+results_total_perm <- tibble(
+  p_value_totalP = as.numeric(p_value_P),
+  stat_totalP = as.numeric(stat_P),
+  p_value_totalB = as.numeric(p_value_B),
+  stat_totalB = as.numeric(stat_B)
+)
+
+# view results for total P and B permutation test results
+results_total_perm
+```
+
+
+#This code will run a permutation test for production (P)/biomass (B) of each species, grouped by manipulation period.
+```{r, warning = FALSE}
+# calculate annual P/B for each species
+filtered_data <- final_prod %>%
+  filter(year != 2019) %>%   #filter out 2019 from analysis
+  mutate(
+    P = as.numeric(P),    #ensure P and B columns are numeric
+    B = as.numeric(B),
+    P_B = P/B,
+    manip_period = factor(manip_period)   #factorize manip_period column
+  )
+
+#create species list to feed into permutation loop
+species_list <- filtered_data %>%
+  group_by(species) %>%
+  filter(sum(manip_period == "pre") > 1 & sum(manip_period == "post") > 1) %>%
+  distinct(species) %>%
+  pull(species)
+
+# create empty data frame to store permutation results from loop
+perm_test_results <- list()
+
+#permutation test loop
+for (sp in species_list) {
+  dat_sp <- filtered_data %>% filter(species == sp)
+  
+  # permutation test for P/B (each species grouped by manip_period)
+  if (all(c("pre", "post") %in% dat_sp$manip_period)) {
+    test_P <- oneway_test(P_B ~ manip_period, data = dat_sp,
+                          # distribution re-sampling - this can be lessened to shorten the amount of time                             # needed to run code block
+                          distribution = approximate(nresample = 10000), 
+                          teststat = "mean") # test statistic is mean P and B grouped by manip_period
+    p_val_P_B <- pvalue(test_P) #pull p-value
+    stat_P_B <- statistic(test_P, type = "standardized") #pull test statistic
+    
+    #paste p-values and test statistics into empty data frame (made prior to loop)
+    perm_test_results[[sp]] <- tibble(
+      species = sp,
+      p_value_P_B = as.numeric(p_val_P_B),
+      stat_P_B = as.numeric(stat_P_B),
+    )
+  }
+}
+
+#view the results for species-specific P/B
+results_perm <- bind_rows(perm_test_results)
+results_perm
+```
+
+
+#This code will run a permutation test for total production (P)/biomass (B), grouped by manipulation period.
+```{r, warning = FALSE}
+# very similar code to total P and B permutation test, except for total P/B
+
+#this code block calculates yearly total P/B, grouped by manip_period
+yearly_pb <- final_prod %>%
+  drop_na(P, B) %>%
+  filter(year != 2019) %>%
+  group_by(year, manip_period) %>%
+  summarise(
+    total_P = sum(P),
+    total_B = sum(B),
+    PB_ratio = total_P / total_B,
+    .groups = "drop"
+  ) %>%
+  mutate(manip_period = factor(manip_period))
+
+perm_test_pb <- oneway_test(PB_ratio ~ manip_period, data = yearly_pb,
+                            distribution = approximate(nresample = 10000),
+                            teststat = "mean")
+p_value_pb <- pvalue(perm_test_pb)
+stat_pb <- statistic(perm_test_pb, type = "standardized")
+
+results_total_pb <- tibble(
+  p_value_total_PB_ratio = as.numeric(p_value_pb),
+  stat_total_PB_ratio = as.numeric(stat_pb)
+)
+
+results_total_pb
+```
+
+#This code will run a permutation test for abundance (PE) estimates of each species, grouped by manipulation period.
+```{r, warning = FALSE}
+#this is the exact same code as species-specific P and B permutation test, just replaced with PE
+filtered_data <- final_prod %>%
+  filter(year != 2019) %>%
+  mutate(
+    PE = as.numeric(PE),
+    manip_period = factor(manip_period)
+  )
+
+species_list <- filtered_data %>%
+  group_by(species) %>%
+  filter(sum(manip_period == "pre") > 1 & sum(manip_period == "post") > 1) %>%
+  distinct(species) %>%
+  pull(species)
+
+perm_test_PE_results <- list()
+
+for (sp in species_list) {
+  dat_sp <- filtered_data %>% filter(species == sp)
+  
+  if (all(c("pre", "post") %in% dat_sp$manip_period)) {
+    test_PE <- oneway_test(PE ~ manip_period, data = dat_sp,
+                           distribution = approximate(nresample = 10000),
+                           teststat = "mean")
+    p_val_PE <- pvalue(test_PE)
+    stat_PE <- statistic(test_PE, type = "standardized")
+    
+    perm_test_PE_results[[sp]] <- tibble(
+      species = sp,
+      p_value_PE = as.numeric(p_val_PE),
+      stat_PE = as.numeric(stat_PE)
+    )
+  }
+}
+
+#view the results of PE permutation test
+results_perm_PE <- bind_rows(perm_test_PE_results)
+results_perm_PE
+```
+
+#This code calculates Hedges' g effect sizes for P, B, and P/B (each species) and in total, grouped by manipulation period.
+```{r, warning = FALSE}
+
+# species-specific Hedge's g effect size
+effect_sizes <- final_prod %>%
+  mutate(P_B = P/B) %>%
+  # remove LMB and HBLG x PKS as there are only post-CWH addition observations for P and B
+  filter(species != "Largemouth bass" & species != "Hybrid bluegill x pumpkinseed") %>% 
+  group_by(species) %>%
+  #effect size calculations - apply the Hedges' correction
+  summarise(
+    g_P = cohen.d(P ~ manip_period, data = cur_data(), hedges.correction = TRUE)$estimate,
+    g_B = cohen.d(B ~ manip_period, data = cur_data(), hedges.correction = TRUE)$estimate,
+    g_P_B = cohen.d(P_B ~ manip_period, data = cur_data(), hedges.correction = TRUE)$estimate
+  )
+
+# total P, B, P_B Hedges' g effect size calculations - first calculating summary P/B values for each year
+total_summary <- final_prod %>%
+  group_by(manip_period, year) %>%
+  summarise(
+    total_P = sum(P),
+    total_B = sum(B),
+    .groups = "drop"
+  ) %>%
+  mutate(total_P_B = total_P / total_B)
+
+# then compute Hedges' g on these total values
+total_effects <- tibble(
+  g_total_P = cohen.d(total_P ~ manip_period, data = total_summary, hedges.correction = TRUE)$estimate,
+  g_total_B = cohen.d(total_B ~ manip_period, data = total_summary, hedges.correction = TRUE)$estimate,
+  g_total_P_B = cohen.d(total_P_B ~ manip_period, data = total_summary, hedges.correction = TRUE)$estimate
+)
+
+# print results for Hedge's g effect size for each species
+print(effect_sizes)
+
+# print results for Hedge's g effect size for total P, B, and P/B
+print(total_effects)
+```
